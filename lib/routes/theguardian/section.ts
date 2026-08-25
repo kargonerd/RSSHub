@@ -36,7 +36,7 @@ export const route: Route = {
     name: 'Section',
     maintainers: ['kargonerd'],
     handler,
-    description: 'Selected news sections with full article content.',
+    description: 'Selected news sections. Add `fulltext=true` to fetch article pages.',
 };
 
 function handler(ctx) {
@@ -46,9 +46,12 @@ function handler(ctx) {
         throw new InvalidParameterError(`Unsupported Guardian section: ${sectionId}`);
     }
     const link = `https://www.theguardian.com/${section.path}`;
+    const requestedLimit = Number.parseInt(ctx.req.query('limit') || '20');
     return getFeed({
         link,
         title: section.title,
         rss: `${link}/rss`,
+        limit: Math.min(requestedLimit, 50),
+        fulltext: ctx.req.query('fulltext') === 'true',
     });
 }

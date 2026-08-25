@@ -37,25 +37,36 @@ const processFeed = (data: string) => {
     return content.html();
 };
 
-export const getFeed = async (cfg: { link: string; title: string; rss: string }): Promise<Data> => {
+export const getFeed = async (cfg: { link: string; title: string; rss: string; limit?: number; fulltext?: boolean }): Promise<Data> => {
     const feed = await parser.parseURL(cfg.rss);
-    const items = await Promise.all(
-        feed.items.slice(0, 10).map((item) =>
-            cache.tryGet(item.link!, async () => {
-                const response = await ofetch(item.link!);
-                const description = processFeed(response);
-                const rawCategories: unknown[] | undefined = item.categories;
-
-                return {
-                    title: item.title,
-                    description: description ?? item.content,
-                    pubDate: item.pubDate,
-                    link: item.link,
-                    category: rawCategories?.map((c) => (c as { _: string })._),
-                };
-            })
-        )
+    const list = feed.items.slice(0, cfg.limit ?? 10).flatMap((item) =>
+        item.title && item.link
+            ? [
+                  {
+                      title: item.title,
+                      description: item.content,
+                      pubDate: item.pubDate,
+                      link: item.link,
+                      category: (item.categories as unknown[] | undefined)?.map((category) => (typeof category === 'string' ? category : (category as { _: string })._)),
+                  },
+              ]
+            : []
     );
+    const items = cfg.fulltext
+        ? await Promise.all(
+              list.map((item) =>
+                  cache.tryGet(item.link!, async () => {
+                      const response = await ofetch(item.link!);
+                      const description = processFeed(response);
+
+                      return {
+                          ...item,
+                          description: description ?? item.description,
+                      };
+                  })
+              )
+          )
+        : list;
 
     return {
         title: `The Guardian - ${cfg.title}`,

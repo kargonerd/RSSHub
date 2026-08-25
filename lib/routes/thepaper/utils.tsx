@@ -6,10 +6,11 @@ import cache from '@/utils/cache';
 import ofetch from '@/utils/ofetch';
 import { parseDate, parseRelativeDate } from '@/utils/parse-date';
 
+const getItemUrl = (item) => item.link || `https://m.thepaper.cn/${item.cornerLabelDesc && item.cornerLabelDesc === '短剧' ? 'series' : 'detail'}/${item.contId}`;
+
 const defaultRssItem = (item) => ({
     title: item.name,
-    link: item.link,
-    description: item.name,
+    link: getItemUrl(item),
     pubDate: parseDate(item.pubTimeLong),
     media: {
         content: {
@@ -19,13 +20,14 @@ const defaultRssItem = (item) => ({
 });
 
 export default {
+    ListItem: defaultRssItem,
     ProcessItem: (item, ctx) => {
         const useOldMode = ctx.req.query('old') === 'yes';
         if (item.link) {
             // external link
             return defaultRssItem(item);
         }
-        const itemUrl = `https://m.thepaper.cn/${item.cornerLabelDesc && item.cornerLabelDesc === '短剧' ? 'series' : 'detail'}/${item.contId}`;
+        const itemUrl = getItemUrl(item);
         return cache.tryGet(`${itemUrl}${useOldMode ? ':old' : ''}`, async () => {
             const res = await ofetch(itemUrl);
             const $ = load(res);

@@ -19,7 +19,7 @@ export const route: Route = {
         supportScihub: false,
     },
     name: '频道',
-    maintainers: ['xyqfer', 'nczitzk', 'bigfei'],
+    maintainers: ['xyqfer', 'nczitzk', 'bigfei', 'kargonerd'],
     handler,
     description: `| 频道 ID | 频道名 |
 | ------- | ------ |
@@ -52,9 +52,10 @@ async function handler(ctx) {
             channelId: id,
         },
     });
-    const list = resp.data.list;
+    const limit = Math.min(Number.parseInt(ctx.req.query('limit') || '20'), 50);
+    const list = resp.data.list.slice(0, limit);
 
-    const items = await Promise.all(list.map((item) => utils.ProcessItem(item, ctx)));
+    const items = ctx.req.query('fulltext') === 'true' ? await Promise.all(list.map((item) => utils.ProcessItem(item, ctx))) : list.map((item) => utils.ListItem(item));
     return {
         title: `澎湃新闻频道 - ${utils.ChannelIdToName(id, channelUrlData)}`,
         link: channelUrl,

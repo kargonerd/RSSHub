@@ -48,7 +48,7 @@ async function handler(ctx) {
         throw new InvalidParameterError(`Unsupported CNA section: ${sectionId}`);
     }
     const limit = Math.min(Number.parseInt(ctx.req.query('limit') || '20'), 50);
-    const items = sectionId === 'east-asia' ? await fetchEastAsia(section, limit) : await fetchFeed(section, limit);
+    const items = sectionId === 'east-asia' ? await fetchEastAsia(section, limit, ctx.req.query('fulltext') === 'true') : await fetchFeed(section, limit);
 
     return {
         title: `CNA - ${section.title}`,
@@ -80,30 +80,40 @@ async function fetchFeed(section: (typeof sections)[string], limit: number): Pro
     );
 }
 
-async function fetchEastAsia(section: (typeof sections)[string], limit: number): Promise<DataItem[]> {
+async function fetchEastAsia(section: (typeof sections)[string], limit: number, fulltext: boolean): Promise<DataItem[]> {
     const currentUrl = new URL(section.path, rootUrl).href;
     const html = await ofetch(currentUrl);
     const $ = load(html);
     const links = new Map<string, string>();
-    $('a[href^="/east-asia/"]').each((_, element) => {
-        if (links.size < limit) {
-            links.set(new URL($(element).attr('href')!, rootUrl).href, $(element).text().trim());
+    $('a.list-object__heading-link[href^="/east-asia/"]').each((_, element) => {
+        if (links.size >= limit) {
+            return;
         }
+        const anchor = $(element);
+        const link = new URL(anchor.attr('href')!, rootUrl).href;
+        const title = anchor.text().trim() || anchor.attr('aria-label') || anchor.find('img').attr('alt') || new URL(link).pathname.split('-').join(' ').split('/').at(-1)!;
+        links.set(link, title);
     });
+    const list = links
+        .entries()
+        .toArray()
+        .map(([link, title]) => ({ title, link, category: [section.title] }));
+    if (!fulltext) {
+        return list;
+    }
     return pMap(
-        [...links],
-        ([link, listingTitle]) =>
-            cache.tryGet(link, async () => {
-                const detailHtml = await ofetch(link);
+        list,
+        (item) =>
+            cache.tryGet(item.link!, async () => {
+                const detailHtml = await ofetch(item.link!);
                 const detail = load(detailHtml);
-                const title = detail('meta[property="og:title"]').attr('content') ?? detail('h1').first().text().trim() ?? listingTitle;
+                const title = detail('meta[property="og:title"]').attr('content') ?? detail('h1').first().text().trim() ?? item.title;
                 const published = detail('meta[property="article:published_time"]').attr('content') ?? detail('time[datetime]').first().attr('datetime');
                 return {
+                    ...item,
                     title,
-                    link,
                     pubDate: published ? parseDate(published) : undefined,
                     description: detail('[itemprop="articleBody"], article').first().html() ?? undefined,
-                    category: [section.title],
                 };
             }),
         { concurrency: 8 }
