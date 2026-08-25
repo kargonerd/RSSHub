@@ -41,6 +41,7 @@ export const route: Route = {
     name: '频道',
     maintainers: ['kargonerd'],
     handler,
+    description: 'Discovers articles from the official channel page. Add `fulltext=true` to fetch article pages.',
 };
 
 async function handler(ctx) {
@@ -56,10 +57,8 @@ async function handler(ctx) {
     const links = new Map<string, string>();
 
     $('a[href]').each((_, element) => {
-        if (links.size >= limit) {
-            return;
-        }
-        const href = $(element).attr('href');
+        const anchor = $(element);
+        const href = anchor.attr('href');
         if (!href) {
             return;
         }
@@ -68,30 +67,40 @@ async function handler(ctx) {
             if (url.hostname !== 'www.news.cn' || section.articlePaths.every((path) => !url.pathname.startsWith(path)) || !/\/20\d{6}\//.test(url.pathname)) {
                 return;
             }
-            links.set(url.href, $(element).text().trim());
+            const title = anchor.text().trim() || anchor.find('img').attr('alt')?.trim() || '';
+            if (!links.has(url.href) || title) {
+                links.set(url.href, title);
+            }
         } catch {
             // Ignore malformed links in the channel page.
         }
     });
 
-    const items = await pMap(
-        links,
-        async ([link, listingTitle]) => {
-            try {
-                return await cache.tryGet(link, () => fetchArticle(link, listingTitle, section.title));
-            } catch {
-                const pubDate = dateFromUrl(link);
-                return listingTitle && pubDate ? { title: listingTitle, link, pubDate, category: [section.title] } : undefined;
-            }
-        },
-        { concurrency: 8 }
-    );
+    const list = links
+        .entries()
+        .toArray()
+        .flatMap(([link, title]) => (title ? [{ title, link, pubDate: dateFromUrl(link), category: [section.title] }] : []))
+        .slice(0, limit);
+    const items =
+        ctx.req.query('fulltext') === 'true'
+            ? await pMap(
+                  list,
+                  async (item) => {
+                      try {
+                          return await cache.tryGet(item.link, () => fetchArticle(item.link, item.title, section.title));
+                      } catch {
+                          return item;
+                      }
+                  },
+                  { concurrency: 8 }
+              )
+            : list;
 
     return {
         title: `新华网 - ${section.title}`,
         link: currentUrl,
         language: 'zh-CN' as const,
-        item: items.filter((item): item is DataItem => item !== undefined),
+        item: items,
     };
 }
 
