@@ -27,7 +27,7 @@ async function handler(ctx) {
     if (!isValidHost(site)) {
         throw new InvalidParameterError('Invalid site');
     }
-    const rootUrl = `http://${site}.people.com.cn`;
+    const rootUrl = site === 'gba' ? 'https://gba.people.cn' : `http://${site}.people.com.cn`;
     const path = site === 'politics' && !category ? 'GB/1024' : site === 'society' && category === '1008' ? '' : category ? `GB/${category}` : '';
     const requestedUrl = new URL(path, rootUrl).href;
     const { $, url: currentUrl } = await fetchChannel(requestedUrl);
