@@ -1,6 +1,7 @@
+import { load } from 'cheerio';
 import pMap from 'p-map';
 
-import type { Route } from '@/types';
+import type { DataItem, Route } from '@/types';
 import { ViewType } from '@/types';
 import ofetch from '@/utils/ofetch';
 import { parseDate } from '@/utils/parse-date';
@@ -20,6 +21,13 @@ const siteTitleMapping = {
     economics: 'Economics',
     industries: 'Industries',
     crypto: 'Crypto',
+    asia: 'Asia',
+    ai: 'AI',
+};
+
+const sectionPageMapping = {
+    asia: 'https://brp-prod-bcc.bloomberg.com/asia',
+    ai: 'https://brp-prod-bcc.bloomberg.com/technology-ai',
 };
 
 // Bloomberg removed the per-site news sitemaps; map legacy site IDs to the equivalent RSS feeds
@@ -48,7 +56,7 @@ export const route: Route = {
         supportScihub: false,
     },
     name: 'Bloomberg Site',
-    maintainers: ['bigfei'],
+    maintainers: ['bigfei', 'kargonerd'],
     description: `| Site ID      | Title        |
 | ------------ | ------------ |
 | /            | News         |
@@ -62,6 +70,8 @@ export const route: Route = {
 | economics    | Economics    |
 | industries   | Industries   |
 | crypto       | Crypto       |
+| asia         | Asia         |
+| ai           | AI           |
 
 Legacy site IDs \`bpol\` and \`bbiz\` still work as aliases of \`politics\` and \`business\`.`,
     handler,
@@ -70,6 +80,11 @@ Legacy site IDs \`bpol\` and \`bbiz\` still work as aliases of \`politics\` and 
 async function handler(ctx) {
     const site = ctx.req.param('site');
     const mappedSite = site ? (legacySiteMapping[site] ?? site) : undefined;
+
+    if (mappedSite && Object.hasOwn(sectionPageMapping, mappedSite)) {
+        return getSectionPage(ctx, mappedSite);
+    }
+
     const currentUrl = mappedSite ? `${rootUrl}/${mappedSite}/news.rss` : `${rootUrl}/news.rss`;
 
     const feed = await rssParser.parseString(await ofetch(currentUrl));
@@ -79,10 +94,51 @@ async function handler(ctx) {
         pubDate: item.pubDate ? parseDate(item.pubDate) : undefined,
         description: item.content,
     }));
-    const items = await pMap(list, (item) => parseArticle(item), { concurrency: 1 });
+    const items = ctx.req.query('fulltext') === 'true' ? await pMap(list, (item) => parseArticle(item), { concurrency: 1 }) : list;
     return {
         title: `Bloomberg - ${siteTitleMapping[mappedSite ?? '/'] ?? feed.title}`,
         link: feed.link ?? currentUrl,
         item: items,
     };
 }
+
+const getSectionPage = async (ctx, site: keyof typeof sectionPageMapping) => {
+    const currentUrl = sectionPageMapping[site];
+    const response = await ofetch.raw(currentUrl, {
+        parseResponse: (text) => text,
+        timeout: 60000,
+    });
+    const $ = load(response._data);
+    const itemMap = new Map<string, DataItem>();
+
+    $('a[href*="/news/articles/"]').each((_, element) => {
+        const anchor = $(element);
+        if (anchor.attr('data-component') === 'image-media-link') {
+            return;
+        }
+
+        const href = anchor.attr('href');
+        const title = anchor.find('[data-component="headline"]').first().text().trim() || anchor.text().trim();
+        if (!href || !title || (site === 'ai' && !href.includes('srnd=technology-ai'))) {
+            return;
+        }
+
+        const link = new URL(href, 'https://www.bloomberg.com');
+        link.search = '';
+        if (!itemMap.has(link.href)) {
+            itemMap.set(link.href, {
+                title,
+                link: link.href,
+                description: anchor.find('[data-component="summary"]').html() || undefined,
+            });
+        }
+    });
+
+    const limit = ctx.req.query('limit') ? Number.parseInt(ctx.req.query('limit')) : 50;
+
+    return {
+        title: `Bloomberg - ${siteTitleMapping[site]}`,
+        link: `https://www.bloomberg.com/${site === 'ai' ? 'ai' : site}`,
+        item: itemMap.values().toArray().slice(0, limit),
+    };
+};
