@@ -26,9 +26,9 @@ export const route: Route = {
         },
     ],
     name: 'News',
-    maintainers: ['proletarius101'],
+    maintainers: ['proletarius101', 'kargonerd'],
     handler,
-    description: `See the [official RSS page](https://www.scmp.com/rss) to get the ID of each category. This route provides fulltext that the offical feed doesn't.`,
+    description: 'See the [official RSS page](https://www.scmp.com/rss) to get the ID of each category. Add `fulltext=true` to fetch article pages.',
 };
 
 const getAttribs = (attribs?: { [key: string]: string }) => {
@@ -52,8 +52,10 @@ async function handler(ctx) {
         xmlMode: true,
     });
 
+    const limit = Math.min(Number.parseInt(ctx.req.query('limit') || '50'), 100);
     const list = $('item')
         .toArray()
+        .slice(0, limit)
         .map((elem) => {
             const item = $(elem);
             const enclosure = item.find('enclosure');
@@ -75,7 +77,18 @@ async function handler(ctx) {
             };
         });
 
-    const items = await Promise.all(list.map((item) => cache.tryGet(item.link, () => parseItem(item))));
+    const items =
+        ctx.req.query('fulltext') === 'true'
+            ? await Promise.all(
+                  list.map(async (item) => {
+                      try {
+                          return await cache.tryGet(item.link, () => parseItem(item));
+                      } catch {
+                          return item;
+                      }
+                  })
+              )
+            : list;
 
     ctx.set('json', {
         items,
